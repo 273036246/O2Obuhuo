@@ -166,7 +166,7 @@ tbody tr:hover { background:#f8fafc; }
 <div class="title-card">
 <div>
 <h1>O2O连锁补货系统跟进看板</h1>
-<div class="period">最后更新：2026-11-23 14:29（刷新页面查看最新）</div>
+<div class="period">最后更新：2026-11-23 15:37（刷新页面查看最新）</div>
 </div>
 <div>
 <button class="tab-btn active" id="tabbtn-exec" onclick="switchTab('exec')">人员执行分析</button>
@@ -632,8 +632,8 @@ tbody tr:hover { background:#f8fafc; }
 <span id="chainMeta" style="font-size:12px;color:#64748b"></span>
 </div>
 <div class="chart-grid" style="grid-template-columns:1fr 1fr;gap:14px">
-<div class="chart"><div class="chart-title">① 产品购进趋势（全国汇总｜单位：盒，柱顶=累计购进数量）</div><div id="ctBuyChart" style="height:320px"></div></div>
-<div class="chart"><div class="chart-title">② 各批次 GTV 堆积柱形图（单位：元）</div><div id="ctGtvChart" style="height:320px"></div></div>
+<div class="chart"><div class="chart-title">① 产品购进趋势（全国汇总｜单位：盒，柱顶=累计购进数量）</div><div id="ctBuyChart" style="height:360px"></div></div>
+<div class="chart"><div class="chart-title">② 各批次 GTV 堆积柱形图（单位：元；大段段内居中，薄段见柱顶明细）</div><div id="ctGtvChart" style="height:360px"></div></div>
 <div class="chart"><div class="chart-title">③ 上架可售门店数趋势（按产品）</div><div id="ctStoreChart" style="height:360px"></div></div>
 <div class="chart"><div class="chart-title">④ 蜂窝覆盖率趋势（按产品）</div><div id="ctHoneyChart" style="height:360px"></div></div>
 </div>
@@ -754,20 +754,48 @@ function ctOnChange() {
   document.getElementById('chainMeta').textContent =
     '省份：' + o.province + ' ｜ 累计购进：' + o.cum_total.toLocaleString('en-US');
   // ① 产品购进趋势改为全国汇总固定堆积柱（2026-11-22 第14轮用户确认），不随连锁下拉变化，见下方全局绘制
-  // ② 各批次 GTV 堆积柱形图
+  // ② 各批次 GTV 堆积柱形图（第17轮分层标注：够高的段段内居中显示数值；极薄段的值汇总到柱顶明细卡，带产品色点，保证每个产品值都可见且零重叠）
+  const gv = CT.batches.map((_, i) => CT_PRODS.map(p => (o.data[p].gtv[i] || 0)));
+  const gTot = gv.map(a => a.reduce((s, x) => s + x, 0));
+  const gMax = Math.max(1, Math.max.apply(null, gTot));
+  const G_HEAD = 1.22;                                  // y轴头顶留白系数，给柱顶明细卡腾空间
+  const G_PLOT = 360 - 60 - 30;                           // 绘图区像素高（grid top60 / bottom30）
+  const gAxisMax = Math.ceil(gMax * G_HEAD / 10000) * 10000;
+  const G_SCALE = G_PLOT / gAxisMax;                     // 数值 → 像素高
+  const G_MINH = 12;                                    // 段内可容纳数字的最小像素高
+  const gShort = {'妈咪爱10P':'妈咪爱10P','妈咪爱30P':'妈咪爱30P','易坦静120ml':'易坦静120ml','易坦静berry':'易坦静berry','利动60ml':'利动','仙达安60ml':'仙达安'};
+  const gRich = {};
+  CT_PRODS.forEach((p, pi) => { gRich['c' + pi] = { color: CT_COLORS[p], fontSize: 11, fontWeight: 700 }; });
+  const gThin = CT.batches.map((_, i) => CT_PRODS.map((p, pi) => {
+      const v = gv[i][pi];
+      return (v > 0 && v * G_SCALE < G_MINH) ? ('{c' + pi + '|●} ' + gShort[p] + ' ' + Math.round(v).toLocaleString('en-US')) : '';
+    }).filter(Boolean).join(String.fromCharCode(10)));
   ctGtv.setOption({
     tooltip: { trigger:'axis', axisPointer:{type:'shadow'},
       valueFormatter: v => (v == null ? 0 : v).toLocaleString('en-US') },
-    legend: { top:0, textStyle:{fontSize:10} },
-    grid: { left:70, right:30, top:40, bottom:30 },
+    legend: { top:0, textStyle:{fontSize:10}, data: CT_PRODS },
+    grid: { left:70, right:24, top:60, bottom:30 },
     xAxis: { type:'category', data:CT.batches },
-    yAxis: { type:'value' },
-    series: CT_PRODS.map(p => ({
+    yAxis: { type:'value', max: gAxisMax },
+    series: CT_PRODS.map((p, pi) => ({
       name: p, type: 'bar', stack: 'gtv',
-      data: CT.batches.map((_, i) => o.data[p].gtv[i]),
+      data: gv.map(row => row[pi]),
       itemStyle: { color: CT_COLORS[p] },
-      emphasis: { focus: 'series' }
-    }))
+      emphasis: { focus: 'series' },
+      label: { show:true, position:'inside', align:'center', verticalAlign:'middle',
+        fontSize:10, fontWeight:700, color:'#ffffff',
+        textBorderColor:'rgba(15,23,42,0.55)', textBorderWidth:3,
+        formatter: pp => pp.value > 0 && pp.value * G_SCALE >= G_MINH ? Math.round(pp.value).toLocaleString('en-US') : '' }
+    })).concat([{
+      name: '薄段明细', type: 'scatter', silent:true, symbolSize:0.01, z:1,
+      tooltip: { show:false }, legendHoverLink:false,
+      data: gTot.map((y, i) => [i, y]),
+      label: { show:true, position:'top', distance:6, align:'center', verticalAlign:'bottom',
+        fontSize:9, color:'#0f172a', lineHeight:13, padding:[3,5], borderRadius:4,
+        backgroundColor:'rgba(255,255,255,0.92)', borderColor:'#e2e8f0', borderWidth:1,
+        rich: gRich, formatter: pp => gThin[pp.dataIndex] },
+      labelLayout: { moveOverlap:'shiftY', hideOverlap:false }
+    }])
   }, true);
   // ③ 上架可售门店数趋势（按产品折线；标注数值、Y轴按数据实际范围收紧以拉大线条距离）
   const sv = CT_PRODS.flatMap(p => o.data[p].stores);
